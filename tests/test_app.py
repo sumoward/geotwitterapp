@@ -9,9 +9,11 @@ from app import app
 from src.x_search import RECENT_SEARCH_URL
 
 
-def call_app(path="/", fields=None):
+def call_app(path="/", fields=None, headers=None):
     environ = {"PATH_INFO": path, "wsgi.errors": StringIO()}
     setup_testing_defaults(environ)
+    for name, value in (headers or {}).items():
+        environ["HTTP_" + name.upper().replace("-", "_")] = value
     if fields is not None:
         body = urlencode(fields).encode()
         environ.update(
@@ -94,6 +96,39 @@ def test_unconfigured_search(monkeypatch):
     status, _, body = call_app("/map", COORDS)
     assert status == 503
     assert "Search is not configured" in body
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        {},
+        {"Origin": "http://localhost:8080"},
+        {"Referer": "http://localhost:8080/search"},
+    ],
+)
+def test_allowed_search_sources(upstream, source):
+    calls = upstream(payload={"meta": {"result_count": 0}})
+    status, _, _ = call_app("/map", COORDS, {"Host": "localhost:8080", **source})
+    assert status == 200
+    assert len(calls) == 1
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        {"Origin": "https://other.example", "Referer": "http://localhost:8080/"},
+        {"Referer": "https://other.example/form"},
+        {"Origin": "http://localhost:8081"},
+        {"Origin": "null"},
+        {"Origin": "https://[invalid"},
+    ],
+)
+def test_cross_site_search_is_rejected_without_calling_x(upstream, source):
+    calls = upstream()
+    status, _, body = call_app("/map", COORDS, {"Host": "localhost:8080", **source})
+    assert status == 403
+    assert "Submit searches from this site." in body
+    assert not calls
 
 
 def test_mixed_results_keep_every_post_and_plot_only_exact_points(upstream):

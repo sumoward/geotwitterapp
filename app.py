@@ -1,5 +1,6 @@
 import os
 from pathlib import Path
+from urllib.parse import urlsplit
 
 from bottle import Bottle, request, response, static_file, template
 
@@ -9,6 +10,20 @@ from src.x_search import SearchError, search_posts
 ROOT = Path(__file__).resolve().parent
 DEFAULT_LATITUDE = "53.349137"
 DEFAULT_LONGITUDE = "-6.247751"
+
+
+def is_same_site_submission():
+    source = request.get_header("Origin")
+    if source is None:
+        source = request.get_header("Referer")
+    if source is None:
+        return True
+    try:
+        parsed = urlsplit(source)
+    except ValueError:
+        return False
+    host = request.get_header("Host", "")
+    return bool(host and parsed.scheme in {"http", "https"} and parsed.netloc.lower() == host.lower())
 
 
 def create_app():
@@ -37,6 +52,10 @@ def create_app():
 
     @app.post("/map")
     def nearby():
+        if not is_same_site_submission():
+            response.status = 403
+            return render(error="Submit searches from this site.")
+
         form = CoordsForm(request.forms)
         if not form.validate():
             response.status = 400
