@@ -1,96 +1,89 @@
-#!/usr/bin/env python
-import gmplot
-import tweepy
-from bottle import route, run, template, request
+import os
+from pathlib import Path
+from urllib.parse import urlsplit
 
+from bottle import Bottle, request, response, static_file, template
 
 from src.coords_form import CoordsForm
+from src.x_search import SearchError, search_posts
+
+ROOT = Path(__file__).resolve().parent
+DEFAULT_LATITUDE = "53.349137"
+DEFAULT_LONGITUDE = "-6.247751"
 
 
-
-@route('/', method=['GET'])
-def index():
-    return template('index_template', error='')
-
-
-@route('/map', method=['POST'])
-def map():
-    form = CoordsForm(request.forms)
-    if request.method == 'POST' and form.validate():
-        coords_available, tweet_details = prepare_response(request.forms)
-        if coords_available:
-            return template('my_map')
-        else:
-            return template('tweet_template', tweet_details=tweet_details)
-    return template('index_template', error='Please submit accurate coordinates')
+def is_same_site_submission():
+    source = request.get_header("Origin")
+    if source is None:
+        source = request.get_header("Referer")
+    if source is None:
+        return True
+    try:
+        parsed = urlsplit(source)
+    except ValueError:
+        return False
+    host = request.get_header("Host", "")
+    forwarded_hosts = request.get_header("X-Forwarded-Host", "").split(",")
+    allowed_hosts = {entry.strip().lower() for entry in [host, *forwarded_hosts] if entry.strip()}
+    return parsed.scheme in {"http", "https"} and parsed.netloc.lower() in allowed_hosts
 
 
-def prepare_response(coords):
-    lat = float(coords.get('latitude'))
-    long = float(coords.get('longitude'))
-    coords_available, tweets_details = tweet_per_coords(lat, long)
+def create_app():
+    app = Bottle()
 
-    if coords_available:
-        build_map(lat, long, tweets_details)
-    return coords_available, tweets_details
+    def render(latitude=DEFAULT_LATITUDE, longitude=DEFAULT_LONGITUDE, error=None, posts=None):
+        response.set_header("Cache-Control", "no-store")
+        response.set_header("Referrer-Policy", "strict-origin-when-cross-origin")
+        return template(
+            "index_template",
+            template_lookup=[str(ROOT / "views")],
+            latitude=latitude,
+            longitude=longitude,
+            error=error,
+            posts=posts,
+            show_map=posts is not None and any(post.coordinates is not None for post in posts),
+        )
+
+    @app.get("/")
+    def index():
+        return render()
+
+    @app.get("/static/map.js")
+    def map_script():
+        return static_file("map.js", root=str(ROOT / "static"))
+
+    @app.post("/map")
+    def nearby():
+        if not is_same_site_submission():
+            response.status = 403
+            return render(error="Submit searches from this site.")
+
+        form = CoordsForm(request.forms)
+        if not form.validate():
+            response.status = 400
+            return render(
+                latitude=request.forms.get("latitude", ""),
+                longitude=request.forms.get("longitude", ""),
+                error="Enter a latitude from −90 to 90 and a longitude from −180 to 180.",
+            )
+
+        latitude, longitude = form.latitude.data, form.longitude.data
+        token = os.getenv("X_BEARER_TOKEN", "").strip()
+        if not token:
+            response.status = 503
+            return render(latitude, longitude, "Search is not configured. Set X_BEARER_TOKEN.")
+
+        try:
+            posts = search_posts(token, latitude, longitude)
+        except SearchError as exc:
+            response.status = exc.status
+            return render(latitude, longitude, str(exc))
+        return render(latitude, longitude, posts=posts)
+
+    return app
 
 
-def build_map(lat, long, tweet_details):
-    # I had intended to use the map as the default but twitter is no longer returning plentiful coordinates
-    # Place map
-    gmap = gmplot.GoogleMapPlotter(lat, long, 8)
-
-    for detail in tweet_details:
-        # if we have been given coordinates lets render them on a map
-        if detail['lat']:
-            #gmplot gets flaky with unicode, so we decode the text
-            gmap.marker(float(detail['lat']), float(detail['long']), 'cornflowerblue', title=detail['tweet'].encode())
-
-    # Draw te map that we will use if cordinates are actually present
-    gmap.draw("views/my_map.html")
-
-
-def get_tweet_details(tweets):
-    tweet_details = []
-    for tweet in tweets:
-        detail = {}
-        detail['lat'] = tweet.coordinates['coordinates'][0] if tweet.coordinates else tweet.coordinates
-        detail['long'] = tweet.coordinates['coordinates'][1] if tweet.coordinates else tweet.coordinates
-        detail['tweeter'] = tweet.user.screen_name
-        detail['tweet'] = tweet.text
-        tweet_details.append(detail)
-    return tweet_details
-
-
-def connector():
-    # you will need to add your own keys for twitter api
-    consumer_key = ''
-    consumer_secret = ''
-    access_token = ''
-    access_token_secret = ''
-    auth = tweepy.OAuthHandler(consumer_key, consumer_secret)
-    auth.set_access_token(access_token, access_token_secret)
-    api = tweepy.API(auth)
-    print(api.me().name)
-    return api
-
-
-def tweet_per_coords(latitude=53.349137, longitude=-6.247750999999994, max_range=100, num_results=10000):
-    api = connector()
-    tweets = api.search(q="", geocode="%f,%f,%dkm" % (latitude, longitude, max_range), count=num_results)
-    print('We have collected the following number of tweets: ' + str(len(tweets)))
-    # this is a sense check as i discovered very few coords being returned
-    coords_available = False
-    for tweet in tweets:
-        if not tweet.coordinates:
-            print('no coords in this tweet')
-            continue
-        print('A sense check that lets us see how many tweets have coordinates. This one has lat: ' + str(
-            tweet.coordinates['coordinates'][0]) + 'long: ' + str(tweet.coordinates['coordinates'][1]))
-        coords_available = True
-    tweet_details = get_tweet_details(tweets)
-    return coords_available, tweet_details
-
+app = create_app()
 
 if __name__ == "__main__":
-    run(host='localhost', port=8080, debug=True)
+    app.run(host="127.0.0.1", port=8080)
