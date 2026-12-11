@@ -22,7 +22,7 @@ def is_same_site_submission():
         parsed = urlsplit(source)
     except ValueError:
         return False
-    host = request.get_header("Host", "")
+    host = request.urlparts.netloc
     return bool(host and parsed.scheme in {"http", "https"} and parsed.netloc.lower() == host.lower())
 
 
