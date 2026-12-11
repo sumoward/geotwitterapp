@@ -22,8 +22,10 @@ def is_same_site_submission():
         parsed = urlsplit(source)
     except ValueError:
         return False
-    host = request.urlparts.netloc
-    return bool(host and parsed.scheme in {"http", "https"} and parsed.netloc.lower() == host.lower())
+    host = request.get_header("Host", "")
+    forwarded_hosts = request.get_header("X-Forwarded-Host", "").split(",")
+    allowed_hosts = {entry.strip().lower() for entry in [host, *forwarded_hosts] if entry.strip()}
+    return parsed.scheme in {"http", "https"} and parsed.netloc.lower() in allowed_hosts
 
 
 def create_app():

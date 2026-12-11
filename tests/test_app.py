@@ -113,19 +113,29 @@ def test_allowed_search_sources(upstream, source):
     assert len(calls) == 1
 
 
-def test_proxied_same_site_search(upstream):
+@pytest.mark.parametrize(
+    ("forwarded_host", "origin", "expected"),
+    [
+        ("public.example", "https://public.example", 200),
+        ("PUBLIC.EXAMPLE, internal", "https://public.example", 200),
+        ("public.example, internal", "https://internal", 200),
+        ("unrelated.example", "https://internal:8080", 200),
+        ("public.example, internal", "https://other.example", 403),
+    ],
+)
+def test_proxied_search_sources(upstream, forwarded_host, origin, expected):
     calls = upstream(payload={"meta": {"result_count": 0}})
     status, _, _ = call_app(
         "/map",
         COORDS,
         {
             "Host": "internal:8080",
-            "X-Forwarded-Host": "public.example",
-            "Origin": "https://public.example",
+            "X-Forwarded-Host": forwarded_host,
+            "Origin": origin,
         },
     )
-    assert status == 200
-    assert len(calls) == 1
+    assert status == expected
+    assert len(calls) == (1 if expected == 200 else 0)
 
 
 @pytest.mark.parametrize(
