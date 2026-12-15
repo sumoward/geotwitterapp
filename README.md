@@ -41,3 +41,14 @@ python -m pytest
 ```
 
 Tests use mocked responses and do not require credentials or network access. GitHub Actions runs the same checks on Python 3.10 and 3.14.
+
+## Documentation
+
+- [Wiki seed pages](wiki/Home.md), including [AI Lessons Learned](wiki/AI-Lessons-Learned.md) — to be published to the GitHub wiki
+- [Contributing](CONTRIBUTING.md)
+- [Security policy](SECURITY.md)
+- [Code of Conduct](CODE_OF_CONDUCT.md)
+
+## Licence
+
+MIT — see [LICENSE](LICENSE).
